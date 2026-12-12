@@ -5,8 +5,13 @@ import dynamic from 'next/dynamic';
 import {
   createInitialOntoverseSelection,
   createItemsClient,
+  expandGraphPayload,
+  perfTrace,
   replaceNodeIdWithSolidData,
   useSelectStore,
+  type AppCollectionProps,
+  type AppItemProps,
+  type CompactGraphData,
   type OntoverseGraphData,
   type OntoverseSelection,
 } from '@ontoverse/core';
@@ -32,15 +37,22 @@ export default function Home() {
   const disableMultiSelect = useSelectStore((state) => state.disableMultiSelect);
 
   const reload = useCallback(async (useCache = true) => {
-    const result = await itemsClient.fetchGraph<{ graphDataResult?: OntoverseGraphData }>({
+    perfTrace.reset();
+    const result = await itemsClient.fetchGraph<{
+      graphDataResult?: CompactGraphData<AppItemProps, AppCollectionProps>;
+    }>({
       useCache,
     });
-    const raw = result?.graphDataResult;
-    if (!raw) return;
-    const treeNode = replaceNodeIdWithSolidData(
-      raw.treeNode,
-      raw.nodes,
+    // The server sends each node/edge once; rebuild the derived arrays here.
+    const compact = result?.graphDataResult;
+    if (!compact) return;
+    const raw = perfTrace.time('client: expandGraphPayload', () =>
+      expandGraphPayload(compact),
+    );
+    const treeNode = perfTrace.time('client: replaceNodeIdWithSolidData', () =>
+      replaceNodeIdWithSolidData(raw.treeNode, raw.nodes),
     ) as OntoverseGraphData['treeNode'];
+    perfTrace.mark('graphData:set');
     setGraphData({ ...raw, treeNode });
   }, []);
 

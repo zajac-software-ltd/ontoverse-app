@@ -1,3 +1,5 @@
+import { perfTrace } from "../lib/perfTrace";
+
 /**
  * Typed items client. Reads the configured graph-data and node endpoints
  * (`config.api.items` / `config.api.node`) so callers never hardcode fetch
@@ -34,8 +36,16 @@ export function createItemsClient(options: ItemsClientOptions): ItemsClient {
       const url = useCache
         ? options.itemsEndpoint
         : `${options.itemsEndpoint}?useCache=false`;
-      const res = await fetchImpl(url);
-      const parsed = await res.json().catch(() => ({}));
+      perfTrace.setItemsUrl(options.itemsEndpoint);
+      // "request" ends when response headers arrive (server work + latency);
+      // "body" is the remaining download plus JSON.parse.
+      const res = await perfTrace.timeAsync("fetch: request → headers", () =>
+        fetchImpl(url),
+      );
+      const parsed = await perfTrace.timeAsync(
+        "fetch: download body + JSON.parse",
+        () => res.json().catch(() => ({})),
+      );
       if (!res.ok) {
         throw new Error(
           (parsed as { error?: string })?.error ||

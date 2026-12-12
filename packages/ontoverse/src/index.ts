@@ -59,6 +59,7 @@ export {
   syncMultiSelectFromModifierEvent,
 } from "./model/store/useSelection";
 export { replaceNodeIdWithSolidData } from "./model/replaceIdWithSolidData";
+export { expandGraphPayload, type CompactGraphData } from "./model/expandGraphPayload";
 export { appendConnectionAndZoom } from "./graph/connectionRuntime";
 export { GRAPH_BACKGROUND_COLOR, navigateToNodes } from "./graph/GraphGridLayout";
 export { CONNECTION_SELECTED_COLOR } from "./graph/hierarchy/utils/persistentEdgeInteraction";
@@ -162,6 +163,7 @@ export {
 
 // --- Imperative engine internals consumed by @ontoverse/ui React components ---
 export { GRAPH_CONFIG, initGraphConfig } from "./graph/GraphConfig";
+export { perfTrace, type PerfEntry } from "./lib/perfTrace";
 export {
   GraphRuntime,
   getOrCreateGraphRuntime,

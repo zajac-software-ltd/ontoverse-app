@@ -13,8 +13,18 @@ export const replaceNodeIdWithSolidData = <
 >(
   treeNode: TreeNode<TItemProps, TCollectionProps> | undefined,
   solidNodes: GraphNodeType<TItemProps | TCollectionProps>[],
+  /** Internal: id -> node lookup shared by the recursion (built on the first call). */
+  solidById?: Map<number, GraphNodeType<TItemProps | TCollectionProps>>,
 ): TreeNode<TItemProps, TCollectionProps> | undefined => {
   if (!treeNode) return;
+  // O(1) lookups: the previous per-item `solidNodes.find` made this O(N^2).
+  // First node wins on duplicate ids, exactly like `find` did.
+  if (!solidById) {
+    solidById = new Map();
+    for (const node of solidNodes) {
+      if (!solidById.has(node.id)) solidById.set(node.id, node);
+    }
+  }
   const updatedChildren: (
     | TreeNode<TItemProps, TCollectionProps>
     | GraphNodeType<TItemProps>
@@ -22,7 +32,7 @@ export const replaceNodeIdWithSolidData = <
 
   treeNode.children?.forEach((child) => {
     if (child.typeNumber > NodeKind.Collection) {
-      const solidNode = solidNodes.find((solidNode) => solidNode.id === child.id);
+      const solidNode = solidById.get(child.id);
       if (solidNode) {
         updatedChildren.push({
           ...solidNode,
@@ -37,6 +47,7 @@ export const replaceNodeIdWithSolidData = <
         replaceNodeIdWithSolidData(
           child as TreeNode<TItemProps, TCollectionProps>,
           solidNodes,
+          solidById,
         ) as TreeNode<TItemProps, TCollectionProps>,
       );
     } else {

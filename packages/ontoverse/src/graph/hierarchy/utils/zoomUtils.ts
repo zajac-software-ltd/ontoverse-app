@@ -5,6 +5,7 @@ import { useZoomStore } from "@/model/store/zoomStore";
 import { useSvgElemsStore } from "@/model/store/svgElemsStore";
 import { runInCurrentGraphRuntime } from "@/components/graphs/runtimeBridge";
 import { debounce } from "@/lib/utils/debounce";
+import { getZoomHost } from "../../gestureZoom";
 import {
   BranchNodeByD3,
   CollectionNodeType,
@@ -115,7 +116,7 @@ export function zoomToRectangle(rect: BBox, onTransitionEnd?: () => void) {
   const ty = height / 2 - scaleFactor * yCenter;
   //console.log('zoomToRectangle >>', { rect, scaleFactor, tx, ty });
 
-  const t = svg.transition().duration(750);
+  const t = getZoomHost(svg).transition().duration(750);
   t.call(
     d3ZoomBehavior.transform,
     zoomIdentity.translate(tx, ty).scale(scaleFactor),
@@ -140,7 +141,7 @@ export const zoomWithTransform = (x: number, y: number, k: number): void => {
   > | null;
   if (!svg || !svg.node() || !d3ZoomBehavior) return;
 
-  svg
+  getZoomHost(svg)
     .transition()
     .duration(750)
     .call(d3ZoomBehavior.transform, zoomIdentity.translate(x, y).scale(k));
@@ -166,7 +167,7 @@ const zoomTheMapImmediately = (zoomLevel: number) => {
     > | null;
     if (!svg || !svg.node() || !d3ZoomBehavior) return;
 
-    svg
+    getZoomHost(svg)
       .transition()
       .duration(200)
       .ease(easeLinear)

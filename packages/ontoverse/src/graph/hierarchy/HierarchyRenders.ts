@@ -1,3 +1,4 @@
+import { perfTrace } from "../../lib/perfTrace";
 import { SVGCircleElementSelection, SVGEdgesGroupSelection, useSvgElemsStore } from "@/model/store/svgElemsStore";
 import { GRAPH_CONFIG } from "@/components/graphs/GraphConfig";
 import {
@@ -46,6 +47,7 @@ export const renderNodesWithLabels = (
   onNodeClick:  (targetNode:BranchNodeByD3) => void ,
 ) => {
   
+  const lap = perfTrace.lapper();
   const _selectedNodesIds = [];
   console.log('graphMaxLevel', graphMaxLevel);
 
@@ -95,6 +97,7 @@ export const renderNodesWithLabels = (
     .attr("display", (d) => (nodeCircleVisible(d) ? "unset" : "none"));
 
   collectionNodeGroups?.append("title").text((d) => d.data.title);
+  lap("render: collection circles + titles");
 
   /*** Custom-connection edges — above collections, below leaf nodes */
   const connectionEdgesSVGGroup = useSvgElemsStore
@@ -112,6 +115,7 @@ export const renderNodesWithLabels = (
     collectionNodesCirclesInBack,
     connectionEdgesSVGGroup,
   });
+  lap("render: connection edges (renderPersistentGraphEdges)");
 
   /*** Leaf item / clone circles (interactive, on top of custom-connection edges) */
   const leafNodesGroup = useSvgElemsStore
@@ -147,6 +151,7 @@ export const renderNodesWithLabels = (
   if (persistentEdgeLines) {
     useSvgElemsStore.setState({ allEdgeLines: persistentEdgeLines });
   }
+  lap("render: leaf item/clone circles");
 
   // Node event handlers fire on user interaction, long after this init pass, so
   // no runtime is "active" then. Capture THIS graph's runtime now and re-enter it
@@ -274,6 +279,7 @@ export const renderNodesWithLabels = (
       //  useSvgElemsStore.getState().edgeLines.attr('stroke-width', GRAPH_CONFIG.strokeWidth/currentZoomTransform.k);
     }));
 
+  lap("render: click/hover handlers on nodes");
   /***
    * LABELS — separate layer on top of all node circles (incl. collection labels)
    */
@@ -288,6 +294,7 @@ export const renderNodesWithLabels = (
     .attr('class', 'nodeLabelGroup')
     .style('pointer-events', 'none')
     .attr('transform', d => `translate(${d.x},${d.y})`);
+  lap("render: label groups (one <g> per node)");
 
   useSvgElemsStore.setState( (state) => ({
     nodesLabels: labelGroups?.append('text')
@@ -311,6 +318,7 @@ export const renderNodesWithLabels = (
     .style('pointer-events', 'none')
     .attr('text-anchor', 'middle')
   }));
+  lap("render: label <text> elements");
   
   /** tspan lines */
   useSvgElemsStore.setState( (state) => ({
@@ -338,10 +346,12 @@ export const renderNodesWithLabels = (
   }));
 
 
+  lap("render: label <tspan> lines (3 per node)");
   //Sets the mouse over Tooltip
   useSvgElemsStore.getState().nodesCirclesWithLabelSVGGroup?.append("title").text((d) => d.data.title);
 
   applyCollectionClickability(GRAPH_CONFIG.clickableCollections);
+  lap("render: leaf <title> tooltips + collection clickability");
 }
 
 

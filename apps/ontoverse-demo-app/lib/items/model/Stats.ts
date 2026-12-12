@@ -92,10 +92,18 @@ export const getTreeStats = (
     collectionLeafNodesCount: 0,
     collectionCount: 0,
   },
+  /** Internal: id -> node lookup shared by the recursion (built on the first call). */
+  nodeById?: Map<number, TreeNode>,
 ): TreeStats => {
   if (tree === null) return stats;
 
-  const solidNode = allNodes.find((solidNode) => solidNode.id === tree.id);
+  if (!nodeById) {
+    nodeById = new Map();
+    for (const node of allNodes) {
+      if (!nodeById.has(node.id)) nodeById.set(node.id, node);
+    }
+  }
+  const solidNode = nodeById.get(tree.id);
 
   if (!solidNode) return stats;
 
@@ -113,7 +121,7 @@ export const getTreeStats = (
   }
 
   (tree.children as TreeNode[])?.forEach((treeBranch) => {
-    getTreeStats(treeBranch, allNodes, stats);
+    getTreeStats(treeBranch, allNodes, stats, nodeById);
   });
 
   return stats;

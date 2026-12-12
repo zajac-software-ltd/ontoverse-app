@@ -5,9 +5,20 @@ import {
   drag,
   select,
   zoom,
+  easeCubicInOut,
+  easeCubicOut,
+  zoomIdentity,
   zoomTransform,
 } from "d3";
 import { GRAPH_CONFIG } from "./GraphConfig";
+import { gestureZoom, getZoomHost } from "./gestureZoom";
+import { perfTrace } from "../lib/perfTrace";
+import {
+  cssDelta,
+  interpolateAnchored,
+  needsRebase,
+  type View,
+} from "./gestureMath";
 import {
   BranchNodeByD3,
   GraphData,
@@ -97,6 +108,9 @@ const getAllNodesList = (tree: BranchNodeByD3): BranchNodeByD3[] => {
   return flattenNodes;
 };
 
+/** Per-graph teardown of gesture animation state, keyed by container id. */
+const gestureCleanups = new Map<string, () => void>();
+
 export const initGraph = (
   runtime: GraphRuntime,
   graphData: GraphData | null,
@@ -104,6 +118,8 @@ export const initGraph = (
   onConnectionClick: (edge: Edge) => void,
   debouncedUrlQueryUpdate: (event: any) => void
 ) => {
+  perfTrace.since("react: setGraphData → initGraph start", "graphData:set");
+  const lap = perfTrace.lapper();
   setPersistentEdgeClickHandler(onConnectionClick);
   const containerDiv = document.getElementById(runtime.containerId);
 
@@ -127,12 +143,29 @@ export const initGraph = (
     const viewportWidth = containerDiv.clientWidth;
     const viewportHeight = containerDiv.clientHeight;
 
+    // Overscan: with gestureZoom the <svg> is drawn larger than the visible
+    // area (extra margin on every side) so a moving bitmap has content around the
+    // viewport. The user-space origin stays at the container's top-left corner,
+    // so all zoom maths is unchanged; the width/height ATTRIBUTES stay the visible
+    // size (zoomToRectangle reads them), only CSS enlarges the element.
+    const overscanX = gestureZoom.enabled
+      ? Math.round(viewportWidth * gestureZoom.overscan)
+      : 0;
+    const overscanY = gestureZoom.enabled
+      ? Math.round(viewportHeight * gestureZoom.overscan)
+      : 0;
+
     /** Creates the <svg> element where this graph is drawn. */
     const svg = select("#" + runtime.containerId)
       .append("svg")
       .attr("width", viewportWidth)
       .attr("height", viewportHeight)
-      .attr("viewBox", [0, 0, viewportWidth, viewportHeight])
+      .attr("viewBox", [
+        -overscanX,
+        -overscanY,
+        viewportWidth + 2 * overscanX,
+        viewportHeight + 2 * overscanY,
+      ])
       .attr("preserveAspectRatio", "xMinYMin meet")
       .style("background", GRAPH_BACKGROUND_COLOR) as Selection<
       SVGSVGElement,
@@ -140,6 +173,15 @@ export const initGraph = (
       HTMLElement,
       any
     >;
+    if (gestureZoom.enabled) {
+      svg
+        .style("display", "block")
+        .style("width", `${viewportWidth + 2 * overscanX}px`)
+        .style("height", `${viewportHeight + 2 * overscanY}px`)
+        .style("margin", `${-overscanY}px 0 0 ${-overscanX}px`)
+        // The CSS transform pivots on the graph-space origin (= container corner).
+        .style("transform-origin", `${overscanX}px ${overscanY}px`);
+    }
 
     useSvgElemsStore.setState({ svg });
 
@@ -149,7 +191,18 @@ export const initGraph = (
      */
     const d3ZoomBehavior = zoom<SVGSVGElement, unknown>();
     useZoomStore.setState({ d3ZoomBehavior });
-    svg.call(d3ZoomBehavior);
+    // With gestureZoom the zoom host is the container, so the <svg> can be moved
+    // by CSS during a gesture without disturbing d3-zoom's pointer coordinates.
+    const zoomHost = getZoomHost(svg);
+    if (gestureZoom.enabled) {
+      containerDiv.style.overflow = "hidden";
+      // Area revealed while the bitmap is moved/scaled matches the graph.
+      containerDiv.style.background = GRAPH_BACKGROUND_COLOR;
+    }
+    zoomHost.call(d3ZoomBehavior);
+    // The container outlives the <svg> across re-inits: start from identity so
+    // d3's stored transform matches the fresh root group.
+    zoomHost.call(d3ZoomBehavior.transform, zoomIdentity);
 
     /** The root group encompassing the graph, to which zoom is applied. */
     const rootSVGGroup = svg.append("g").attr("class", "root-chart");
@@ -160,24 +213,30 @@ export const initGraph = (
         .style("display", GRAPH_CONFIG.showContourLines ? null : "none"),
     });
 
+    lap("init: svg, zoom & container setup");
     const hierarchyGraph = new HierarchyGraph(
       graphData,
       onNodeClick,
       rootSVGGroup
     );
     runtime.hierarchy = hierarchyGraph;
+    lap("init: HierarchyGraph total (details above)");
 
     const rootNode = hierarchyGraph.getRootNode();
     const allNodeList = rootNode.descendants() as unknown as BranchNodeByD3[];
 
+    lap("init: descendants()");
     useConnectionFilterStore
       .getState()
       .updateFromPackGraph(graphData, allNodeList);
+    lap("init: connection filter store");
 
     useRichDataStore.getState().setRichData(allNodeList as AppBranchNode[]);
+    lap("init: rich data store");
 
     // Build this graph's id-based selection resolver from the packed data.
     runtime.rebuildSelectionIndex(graphData);
+    lap("init: selection index");
 
     const positionsBBox: BBox = getPositionsBoundingBox(
       allNodeList.map(({ x, y }) => ({ x, y }))
@@ -189,6 +248,7 @@ export const initGraph = (
     } else {
       zoomWithTransform(x, y, k);
     }
+    lap("init: start initial zoom animation");
 
     /** Render contours. */
     if (GRAPH_CONFIG.showContourLines) {
@@ -216,13 +276,162 @@ export const initGraph = (
     let currentZoomTransform: { k?: number } = {};
     let startZoomTransform: { x?: number; y?: number; k?: number } = {};
 
+    // Zoom-dependent restyling touches every node/label, so it is (a) skipped
+    // when the zoom level hasn't changed (pure panning) and (b) coalesced to at
+    // most one run per animation frame (legacy per-event path only).
+    let lastAppliedK: number | undefined;
+    let pendingK = 0;
+    let zoomRaf = 0;
+    const applyZoomLevel = (k: number) => {
+      lastAppliedK = k;
+      runInGraphRuntime(runtime, () => {
+        runtime.hierarchy?.updateOnZoomChange(k, { collisions: false });
+      });
+    };
+    const scheduleZoomLevelUpdate = (k: number) => {
+      pendingK = k;
+      if (zoomRaf) return;
+      zoomRaf = requestAnimationFrame(() => {
+        zoomRaf = 0;
+        if (pendingK !== lastAppliedK) applyZoomLevel(pendingK);
+      });
+    };
+
+    // Legacy path (gestureZoom.enabled === false): collisions after the gesture idles.
     const debouncedCollisionCheck = debounce(() => {
       runInGraphRuntime(runtime, () => {
         hideLongerTextOnCollision();
       });
-    }, 1000);
+    }, 300);
+
+    // ---- Gesture ("bitmap while moving") mode -------------------------------
+    // Three views are tracked (see gestureMath.ts):
+    //   rendered - what the vector graph is currently drawn at (root <g> transform)
+    //   target   - where d3-zoom says we are going (updates instantly per event)
+    //   shown    - what the user currently sees = rendered + one CSS transform;
+    //              for wheel zoom it EASES toward target, otherwise it follows 1:1
+    const svgNode = svg.node() as SVGSVGElement;
+    let rendered: View = { x: 0, y: 0, k: 1 };
+    let target: View = rendered;
+    let shown: View = rendered;
+    let gestureMoved = false;
+    let gestureEnded = true;
+    let anim: { from: View; to: View; t0: number; dur: number; ease: (t: number) => number } | null = null;
+    let animRaf = 0;
+    const viewSize = { w: viewportWidth, h: viewportHeight };
+    const overscan = { x: overscanX, y: overscanY };
+
+    const toView = (t: ZoomTransform): View => ({ x: t.x, y: t.y, k: t.k });
+
+    /** Draw the vector graph at `v` and recompute labels/collisions, once. */
+    const rerenderVector = (v: View) => {
+      rendered = v;
+      runInGraphRuntime(runtime, () => {
+        rootSVGGroup.attr("transform", `translate(${v.x},${v.y}) scale(${v.k})`);
+        useZoomStore.setState({ zoomLevel: v.k });
+        if (v.k !== lastAppliedK) applyZoomLevel(v.k);
+        // Same task (= same paint) as the restyle, so overlapping labels never show.
+        hideLongerTextOnCollision();
+      });
+    };
+
+    // Blur grows with how stretched the bitmap is (hides pixelation); quantised to
+    // 0.5px steps so the browser isn't asked for a new filter on every frame.
+    let bitmapBlur = 0;
+    let blurResetTimer: ReturnType<typeof setTimeout> | undefined;
+    const setBitmapBlur = (scale: number) => {
+      const { maxPx, perOctavePx } = gestureZoom.blur;
+      if (maxPx <= 0) return;
+      const px = Math.min(maxPx, Math.abs(Math.log2(scale)) * perOctavePx);
+      const q = Math.round(px * 2) / 2;
+      if (q === bitmapBlur) return;
+      bitmapBlur = q;
+      svgNode.style.filter = q > 0 ? `blur(${q}px)` : "";
+    };
+    /** Ease the blur out while the freshly rendered vector is revealed. */
+    const releaseBitmapBlur = () => {
+      if (bitmapBlur <= 0) return;
+      const ms = gestureZoom.blur.settleMs;
+      bitmapBlur = 0;
+      svgNode.style.transition = `filter ${ms}ms ease-out`;
+      svgNode.style.filter = "blur(0px)";
+      blurResetTimer = setTimeout(() => {
+        svgNode.style.transition = "";
+        svgNode.style.filter = "";
+      }, ms + 40);
+    };
+
+    /** Show `shown` by moving the bitmap; re-render first if it can no longer cover the view. */
+    const showBitmap = () => {
+      let d = cssDelta(rendered, shown);
+      if (needsRebase(d, viewSize, overscan, gestureZoom.maxBitmapScale)) {
+        svgNode.style.transform = "";
+        rerenderVector(shown);
+        d = cssDelta(rendered, shown);
+      }
+      svgNode.style.transform = `translate(${d.tx}px, ${d.ty}px) scale(${d.s})`;
+      setBitmapBlur(d.s);
+    };
+
+    const finishGesture = () => {
+      svgNode.style.transform = "";
+      svgNode.style.willChange = "";
+      shown = target;
+      gestureMoved = false;
+      rerenderVector(target);
+      releaseBitmapBlur();
+    };
+
+    const stopAnim = () => {
+      anim = null;
+      if (animRaf) cancelAnimationFrame(animRaf);
+      animRaf = 0;
+    };
+
+    const tick = (now: number) => {
+      animRaf = 0;
+      if (!anim) return;
+      const tau = Math.min(1, (now - anim.t0) / anim.dur);
+      shown = interpolateAnchored(anim.from, anim.to, anim.ease(tau));
+      if (tau >= 1) anim = null;
+      showBitmap();
+      if (anim) animRaf = requestAnimationFrame(tick);
+      else if (gestureEnded) finishGesture();
+    };
+
+    gestureCleanups.set(runtime.containerId, () => {
+      stopAnim();
+      if (blurResetTimer) clearTimeout(blurResetTimer);
+      if (zoomRaf) cancelAnimationFrame(zoomRaf);
+    });
 
     function handleZoomUpdate(e: any) {
+      if (gestureZoom.enabled) {
+        currentZoomTransform = e.transform;
+        target = toView(e.transform as ZoomTransform);
+        gestureMoved = true;
+        const smooth =
+          gestureZoom.smoothMs > 0 && e.sourceEvent?.type === "wheel";
+        if (smooth) {
+          // First impulse eases in and out; retargeting while moving only eases
+          // out (a fresh ease-in on every wheel tick would feel sluggish).
+          anim = {
+            from: shown,
+            to: target,
+            t0: performance.now(),
+            dur: gestureZoom.smoothMs,
+            ease: anim ? easeCubicOut : easeCubicInOut,
+          };
+          if (!animRaf) animRaf = requestAnimationFrame(tick);
+        } else {
+          // Drag / touch / programmatic transitions follow the input 1:1.
+          stopAnim();
+          shown = target;
+          showBitmap();
+        }
+        debouncedUrlQueryUpdate(e);
+        return;
+      }
       runInGraphRuntime(runtime, () => {
         currentZoomTransform = e.transform;
         const { k } = currentZoomTransform;
@@ -231,12 +440,12 @@ export const initGraph = (
             "transform",
             (currentZoomTransform as ZoomTransform).toString()
           );
-          useZoomStore.setState({ zoomLevel: k });
-          runtime.hierarchy?.updateOnZoomChange(k);
+          if (useZoomStore.getState().zoomLevel !== k) {
+            useZoomStore.setState({ zoomLevel: k });
+          }
+          if (k !== lastAppliedK) scheduleZoomLevelUpdate(k);
         }
-        if (e.sourceEvent?.type === "mousemove") {
-          debouncedCollisionCheck();
-        }
+        debouncedCollisionCheck();
       });
       debouncedUrlQueryUpdate(e);
     }
@@ -244,16 +453,39 @@ export const initGraph = (
     function handleZoomStart(e: any) {
       const { x, y, k } = e.transform as ZoomTransform;
       startZoomTransform = { x, y, k };
+      if (gestureZoom.enabled) {
+        gestureEnded = false;
+        // A new gesture cancels a still-running blur fade-out.
+        if (blurResetTimer) clearTimeout(blurResetTimer);
+        svgNode.style.transition = "";
+        // Lets the browser promote the <svg> to its own compositor layer.
+        svgNode.style.willChange = "transform";
+      }
     }
 
     function handleZoomEnd(e: any) {
+      if (gestureZoom.enabled) {
+        gestureEnded = true;
+        target = toView(e.transform as ZoomTransform);
+        if (!gestureMoved) {
+          // A bare click fires start/end without a zoom event: nothing to redo.
+          svgNode.style.willChange = "";
+        } else if (!anim) {
+          // Otherwise the easing animation settles the gesture when it completes.
+          finishGesture();
+        }
+        debouncedUrlQueryUpdate(e);
+        return;
+      }
       runInGraphRuntime(runtime, () => {
         const currentZoomLevel = e.transform.k;
         if (startZoomTransform.k !== currentZoomLevel) {
           useZoomStore.setState({ zoomLevel: currentZoomLevel });
           rootSVGGroup.attr("transform", e.transform.toString());
-          runtime.hierarchy?.updateOnZoomChange(currentZoomLevel);
+          // Flush any pending frame-coalesced update so the end state is exact.
+          if (currentZoomLevel !== lastAppliedK) applyZoomLevel(currentZoomLevel);
         }
+        debouncedCollisionCheck();
       });
       debouncedUrlQueryUpdate(e);
     }
@@ -264,7 +496,20 @@ export const initGraph = (
       .on("start", handleZoomStart)
       .on("end", handleZoomEnd);
 
+    lap("init: zoom behaviour + handlers setup");
     applyGraphRuntimeSettings(useGraphRuntimeSettingsStore.getState().settings);
+    lap("init: applyGraphRuntimeSettings TOTAL (details: zoomUpdate/collisions)");
+  });
+  lap("init: remaining");
+  // What the browser does with all the elements we just created.
+  perfTrace.afterPaint("browser: style + layout + paint after init", () => {
+    perfTrace.note(
+      "SVG elements created",
+      containerDiv.querySelectorAll("svg *").length,
+    );
+    perfTrace.note("graph nodes", graphData.nodes?.length ?? 0);
+    perfTrace.note("graph edges", graphData.edges?.length ?? 0);
+    perfTrace.autoReport();
   });
 };
 
@@ -483,6 +728,11 @@ export const destroyGraph = (runtime: GraphRuntime) => {
   runtime.svgElems.svg?.remove();
   const container = document.getElementById(runtime.containerId);
   container?.querySelectorAll("svg").forEach((el) => el.remove());
+  gestureCleanups.get(runtime.containerId)?.();
+  gestureCleanups.delete(runtime.containerId);
+  // The zoom behaviour lives on the container (gestureZoom): detach it so a stale
+  // handler can't fire against a removed graph.
+  if (container) select(container).on(".zoom", null);
   // Reset per-graph state directly. We intentionally do NOT round-trip through the
   // global capture path: captureIntoGraphRuntime now refuses to clobber a live
   // runtime with an empty global, so an explicit reset is the correct way to clear.

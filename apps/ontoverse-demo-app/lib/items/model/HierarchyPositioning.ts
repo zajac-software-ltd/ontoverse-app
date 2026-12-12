@@ -9,6 +9,7 @@ import {
 } from "@ontoverse/core/model";
 import { ItemProps, CollectionProps } from "./domain-types";
 import { getTreeStats } from "./Stats";
+import type { ServerTimer } from "./ServerTimer";
 
 export interface LinkType {
   id: number;
@@ -29,13 +30,18 @@ const isCollection = (n: GraphNodeType<unknown>): n is CollectionNodeType<Collec
 const isItemOrClone = (n: GraphNodeType<unknown>): n is GraphNodeType<ItemProps> =>
   n.typeNumber === NodeKind.Item || n.typeNumber === NodeKind.Clone;
 
+const timed = <T,>(timer: ServerTimer | undefined, name: string, fn: () => T): T =>
+  timer ? timer.timeSync(name, fn) : fn();
+
 export const createHierarchyData = (
   records: Record[],
   graphData: GraphData<ItemProps, CollectionProps>,
+  timer?: ServerTimer,
 ): TreeNode | undefined => {
   const links: LinkType[] = [];
+  const t = (name: string, fn: () => void) => timed(timer, name, fn);
 
-  records.forEach((record) => {
+  t("3a collect relationships", () => records.forEach((record) => {
     const result = record.get("result");
 
     if (isRelationship(result)) {
@@ -54,7 +60,7 @@ export const createHierarchyData = (
         properties,
       });
     }
-  });
+  }));
 
   const { nodes } = graphData;
   console.log("all nodes length: ", nodes.length);
@@ -63,7 +69,7 @@ export const createHierarchyData = (
     nodes.filter((n) => isItemOrClone(n)).length,
   );
 
-  const tree = constructTree(nodes as TreeNode[], links);
+  const tree = constructTree(nodes as TreeNode[], links, timer);
 
   console.log("links", tree);
   return tree;
@@ -72,6 +78,7 @@ export const createHierarchyData = (
 function constructTree(
   nodes: TreeNode[],
   relationships: LinkType[],
+  timer?: ServerTimer,
 ): TreeNode | undefined {
   nodes.forEach((node) => {
     node.children = [];
@@ -102,13 +109,21 @@ function constructTree(
     (r) => r.type === "PARENT_OF",
   );
 
+  // id -> node, built once (first node wins on duplicate ids, like `find`).
+  // Replaces a linear `nodes.find` per relationship, which was O(N^2).
+  const nodeById = new Map<number, TreeNode>();
+  for (const node of nodes) {
+    if (!nodeById.has(node.id)) nodeById.set(node.id, node);
+  }
+
+  timed(timer, "3b link collections (PARENT_OF)", () =>
   parentOfRelationships.forEach((rel) => {
-    const parentNode = nodes.find((node) => node.id === rel.start);
-    const childNode = nodes.find((node) => node.id === rel.end);
+    const parentNode = nodeById.get(rel.start);
+    const childNode = nodeById.get(rel.end);
     if (parentNode && childNode) {
       (parentNode.children as TreeNode[]).push(childNode);
     }
-  });
+  }));
 
   nodes.forEach((node) => {
     if (!isCollection(node)) return;
@@ -125,9 +140,10 @@ function constructTree(
   );
   console.log("memberOfRelationships.length", memberOfRelationships.length);
 
+  timed(timer, "3c attach items to collections (MEMBER_OF)", () =>
   memberOfRelationships.forEach((rel) => {
-    const parentNode = nodes.find((node) => node.id === rel.start);
-    const childNode = nodes.find((node) => node.id === rel.end);
+    const parentNode = nodeById.get(rel.start);
+    const childNode = nodeById.get(rel.end);
 
     if (parentNode === undefined || childNode === undefined) {
       console.error(
@@ -146,7 +162,7 @@ function constructTree(
       };
       (childNode.children as BasicItemNode[]).push(stub);
     }
-  });
+  }));
 
   const rootNode = nodes.find((node) => node.graphLevel === 0);
   (rootNode?.children as TreeNode[])?.map((topCollection) => {
@@ -158,7 +174,12 @@ function constructTree(
   });
 
   if (rootNode) {
-    console.log("tree stats:", getTreeStats(rootNode, nodes));
+    console.log(
+      "tree stats:",
+      timed(timer, "3d getTreeStats", () =>
+        getTreeStats(rootNode, nodes),
+      ),
+    );
     console.log("all nodes.length: ", nodes.length);
   }
 

@@ -13,6 +13,7 @@ import { BranchNodeByD3, Edge, EdgeFromServer, GraphData, NodeKind, TreeNode } f
 import { NodesSelection, SelectionSource, type SelectedConnection } from './renderSelection';
 import { useZoomStore } from '@/model/store/zoomStore';
 import { hideLongerTextOnCollision } from './utils/LabelsUtils';
+import { perfTrace } from '../../lib/perfTrace';
 import { applyConnectionFilterToDisplay, refreshEdgeConnectionFilter } from './utils/connectionFilterVisibility';
 
 export class HierarchyGraph {
@@ -32,6 +33,7 @@ export class HierarchyGraph {
     handleNodeClick:  (targetNode:BranchNodeByD3)=>void,
     rootSVGGroup:Selection<SVGGElement, unknown, HTMLElement, any>,
   ) {
+    const lap = perfTrace.lapper();
     this._graphData = graphData;
     this._handleNodeClick = handleNodeClick;
     this._rootSVGGroup = rootSVGGroup;
@@ -58,6 +60,7 @@ export class HierarchyGraph {
      * ]};
     */
   //console.log('HerarchyGraph gefore', graphData?.treeNode);
+    lap("hierarchy: setup (max level, svg groups)");
     const rootNode = hierarchy(graphData?.treeNode)
   //console.log('HerarchyGraph after', rootNode);
   //console.log('this._graphMaxLevel', this._graphMaxLevel);
@@ -72,10 +75,12 @@ export class HierarchyGraph {
   //console.log('descendants', descendants);
     pack().size([3840, 2160])(rootNode as never);//here x & y positions are injected
     this._rootNode = rootNode;
+    lap("hierarchy: d3.hierarchy + sum + pack layout");
 
     if (graphData.edges) {
       graphData.edges = replaceEdgeIdWithSolidData(graphData.edges as unknown as EdgeFromServer[], descendants );
     }
+    lap("hierarchy: resolve edge ids to nodes");
 
     renderNodesWithLabels(
       descendants,
@@ -83,6 +88,7 @@ export class HierarchyGraph {
       graphData?.edges as Edge[],
       handleNodeClick,
     );
+    lap("hierarchy: create SVG elements (renderNodesWithLabels)");
 
     // this.updateOnZoomChange(1);
   }
@@ -102,7 +108,14 @@ export class HierarchyGraph {
    *
    * Public methods
    */
-  updateOnZoomChange(currentZoomLevel:number) {
+  /**
+   * @param opts.collisions run the (comparatively expensive) label-collision pass.
+   *   Callers that fire at gesture frequency pass `false` and schedule the pass
+   *   separately once the gesture settles.
+   */
+  updateOnZoomChange(currentZoomLevel:number, opts: { collisions?: boolean } = {}) {
+    const { collisions = true } = opts;
+    const lap = perfTrace.lapper();
     const svgRefs = useSvgElemsStore.getState();
     const smallNodesShown = useZoomStore.getState().smallNodesShown;
   //console.log('HierarchyGraph >> updateOnZoomChange > currentZoomLevel', currentZoomLevel, 'svgRefs',svgRefs);
@@ -123,6 +136,7 @@ export class HierarchyGraph {
       renderUpdatedNodeSizeAndStrokeAndVisibility(svgRefs.collectionNodesCirclesInBack);
     }
 
+    lap("zoomUpdate: edge widths + circle restyle");
     //LABELS
     svgRefs.nodesLabels
       ?.style('display', d => {
@@ -164,8 +178,11 @@ export class HierarchyGraph {
     // /**
     //  * Labels visibility
     //  **/
-    hideLongerTextOnCollision();
+    lap("zoomUpdate: label restyle (display/font/stroke/y, sublabels)");
+    if (collisions) hideLongerTextOnCollision();
+    lap("zoomUpdate: label collisions TOTAL");
     refreshEdgeConnectionFilter();
+    lap("zoomUpdate: edge connection filter");
   }
 
   /**
