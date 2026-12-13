@@ -231,6 +231,8 @@ export type {
   GeoMapDirectedConnection,
 } from "./visualizations/LeafMap";
 
+export { CanvasView, type CanvasViewProps } from "./visualizations/CanvasView";
+
 export { FolderTreeView } from "./visualizations/FolderTreeView";
 export type { FolderTreeViewProps } from "./visualizations/FolderTreeView";
 

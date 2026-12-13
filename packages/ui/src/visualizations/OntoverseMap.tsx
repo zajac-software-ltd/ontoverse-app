@@ -28,12 +28,15 @@ export interface OntoverseMapProps extends VisualizationChildProps {
   isActive?: boolean;
   onZoomUrlUpdate?: ZoomUrlUpdater;
   initialZoom?: ZoomTransform;
+  /** false = original D3 zoom, true = bitmap while zooming; unset follows the core default. */
+  bitmapZoom?: boolean;
 }
 
 export function OntoverseMap({
   isActive: isActiveProp,
   onZoomUrlUpdate,
   initialZoom,
+  bitmapZoom,
 }: Readonly<OntoverseMapProps>) {
   const isActiveFromStack = useVisualizationActive();
   const isActive = isActiveProp ?? isActiveFromStack;
@@ -95,6 +98,7 @@ export function OntoverseMap({
     const raf = requestAnimationFrame(() => {
       if (!chartRef.current) return;
       destroyGraph(runtime);
+      runtime.bitmapZoom = bitmapZoom ?? null;
       initGraph(
         runtime,
         graphData,
@@ -108,7 +112,7 @@ export function OntoverseMap({
       cancelAnimationFrame(raf);
       destroyGraph(runtime);
     };
-  }, [graphData, debouncedUrlQueryUpdate, runtime]);
+  }, [graphData, debouncedUrlQueryUpdate, runtime, bitmapZoom]);
 
   useEffect(() => {
     if (!isActive) return;

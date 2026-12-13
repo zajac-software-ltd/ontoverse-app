@@ -13,9 +13,9 @@ import { select, type Selection } from "d3";
  * (zoomToRectangle, zoom widget, ...) must target that same host: use
  * {@link getZoomHost}.
  *
- * Kill switch: set `gestureZoom.enabled = false` (before a graph initialises) to
- * restore the previous behaviour of binding zoom to the <svg> and updating the
- * vector graph on every zoom event.
+ * Kill switch: set `gestureZoom.enabled = false`, or `runtime.bitmapZoom = false`
+ * for a single graph (before it initialises), to restore the original behaviour
+ * of binding zoom to the <svg> and updating the vector graph on every zoom event.
  */
 export const gestureZoom = {
   enabled: true,
@@ -46,5 +46,7 @@ export function getZoomHost<S extends Selection<SVGSVGElement, unknown, HTMLElem
   svg: S,
 ): S {
   const parent = svg.node()?.parentElement;
-  return (gestureZoom.enabled && parent ? select(parent) : svg) as unknown as S;
+  // initGraph marks the <svg> of every graph that uses bitmap zoom.
+  const bitmap = svg.node()?.dataset.bitmapZoom === "true";
+  return (bitmap && parent ? select(parent) : svg) as unknown as S;
 }

@@ -23,6 +23,9 @@ export class GraphRuntime {
   /** DOM container id for this graph's <svg> (per-instance; replaces the single "chartContainer"). */
   readonly containerId: string;
 
+  /** Bitmap zoom for this graph only; null follows `gestureZoom.enabled`. Set before `initGraph`. */
+  bitmapZoom: boolean | null = null;
+
   config: GraphConfigState | null = null;
   runtimeSettings: GraphRuntimeSettings | null = null;
 
