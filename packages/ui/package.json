@@ -1,6 +1,6 @@
 {
   "name": "@ontoverse/ui",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Ontoverse React UI components (AppShell, graphs, panels, modals)",
   "license": "Apache-2.0",
   "type": "module",
@@ -25,7 +25,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@ontoverse/core": "^2.0.0"
+    "@ontoverse/core": "^2.1.0"
   },
   "peerDependencies": {
     "@emotion/react": "^11.9.3",
