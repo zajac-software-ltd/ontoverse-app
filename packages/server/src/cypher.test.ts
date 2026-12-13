@@ -3,6 +3,8 @@ import type { ConnectionsConfig, SchemaConfig } from "@ontoverse/core/config";
 import {
   buildDeleteConnectionQuery,
   buildDeleteFallbackConnectionQuery,
+  buildGraphDataQuery,
+  buildOptimisedGraphDataQuery,
   buildMergeConnectionQuery,
   protectedRelationshipTypes,
 } from "./cypher";
@@ -17,6 +19,26 @@ const schema: SchemaConfig = {
   similarityCrossRelationship: "SIMILAR_TO_BETWEEN_TOPIC",
   similarityWithinRelationship: "SIMILAR_TO_WITHIN_TOPIC",
 };
+
+describe("buildOptimisedGraphDataQuery", () => {
+  it("never pairs every node with every other", () => {
+    expect(buildGraphDataQuery(schema)).toContain("UNWIND nodeSet AS b");
+    expect(buildOptimisedGraphDataQuery(schema)).not.toContain("UNWIND");
+  });
+
+  it("uses the configured labels and relationship names", () => {
+    const query = buildOptimisedGraphDataQuery({ ...schema, itemLabel: "Study", memberOfRelationship: "IN" });
+    expect(query).toContain("p:Study OR p:PaperClone");
+    expect(query).toContain("-[:IN]->(leaf)");
+    expect(query).not.toContain("MEMBER_OF");
+  });
+
+  it("validates labels before interpolating them", () => {
+    expect(() => buildOptimisedGraphDataQuery({ ...schema, itemLabel: "Paper) DETACH DELETE (x" })).toThrow(
+      /Unsafe Neo4j item label/,
+    );
+  });
+});
 
 describe("buildMergeConnectionQuery", () => {
   it("accepts only item/clone endpoints by default", () => {

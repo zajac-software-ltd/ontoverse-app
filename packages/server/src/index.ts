@@ -37,6 +37,7 @@ export {
   CONNECTION_SOURCE_TAG,
   RESERVED_CONNECTION_PROPERTIES,
   buildGraphDataQuery,
+  buildOptimisedGraphDataQuery,
   buildDeleteNodeQuery,
   buildMergeConnectionQuery,
   buildDeleteConnectionQuery,

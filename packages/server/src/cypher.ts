@@ -77,6 +77,58 @@ RETURN r AS result
 `;
 }
 
+/**
+ * Same result set as {@link buildGraphDataQuery}, without pairing every node
+ * with every other node to find the relationships. Relationships are followed
+ * outwards from the graph's own nodes, so unrelated data is not scanned.
+ *
+ * The layout places nodes in the order they arrive, so items come first, ordered
+ * by their collection, which matches what the original query returns in practice.
+ */
+export function buildOptimisedGraphDataQuery(schema: SchemaConfig): string {
+  const collection = assertSafeNeo4jIdentifier(schema.collectionLabel, "collection label");
+  const item = assertSafeNeo4jIdentifier(schema.itemLabel, "item label");
+  const clone = assertSafeNeo4jIdentifier(schema.cloneLabel, "clone label");
+  const memberOf = requireRelationship(schema, "memberOfRelationship", "membership relationship");
+  const parentOf = requireRelationship(schema, "parentOfRelationship", "hierarchy relationship");
+
+  const isLeaf = (v: string) => `NOT (${v})-[:${parentOf}]->(:${collection})`;
+  /** Items and clones that are members of a leaf collection. */
+  const members = `MATCH (leaf:${collection})
+WHERE ${isLeaf("leaf")}
+MATCH (p)-[:${memberOf}]->(leaf)
+WHERE p:${item} OR p:${clone}`;
+  /** True when a relationship's far end is part of the graph. */
+  const inGraph = (v: string) =>
+    `(${v}:${collection} OR ((${v}:${item} OR ${v}:${clone})
+  AND EXISTS { MATCH (${v})-[:${memberOf}]->(m:${collection}) WHERE ${isLeaf("m")} }))`;
+
+  return `
+${members}
+WITH p, leaf ORDER BY id(leaf), id(p)
+RETURN DISTINCT p AS result
+
+UNION
+
+MATCH (c:${collection})
+RETURN c AS result
+
+UNION
+
+${members}
+WITH DISTINCT p
+MATCH (p)-[r]->(b)
+WHERE ${inGraph("b")}
+RETURN r AS result
+
+UNION
+
+MATCH (c:${collection})-[r]->(b)
+WHERE ${inGraph("b")}
+RETURN r AS result
+`;
+}
+
 /** DETACH DELETE a single item/clone node by its internal id (`$nodeId`). */
 export function buildDeleteNodeQuery(schema: SchemaConfig): string {
   const item = assertSafeNeo4jIdentifier(schema.itemLabel, "item label");
