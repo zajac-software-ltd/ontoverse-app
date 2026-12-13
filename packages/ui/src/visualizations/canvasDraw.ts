@@ -1,6 +1,15 @@
 import type { ZoomTransform } from "d3";
-import { GRAPH_BACKGROUND_COLOR, GRAPH_CONFIG } from "@ontoverse/core";
-import { ITEM_SCREEN_RADIUS_SCALE, type Mark } from "./canvasSelection";
+import {
+  CONNECTION_SELECTED_COLOR,
+  EdgeKind,
+  GRAPH_BACKGROUND_COLOR,
+  GRAPH_CONFIG,
+  getConnectionEdgeWidthPx,
+  getLinkColour,
+  getLinkOpacity,
+} from "@ontoverse/core";
+import { asEdge, isSelectedConnection, lineEnds, type CanvasEdge } from "./canvasConnections";
+import { ITEM_SCREEN_RADIUS_SCALE, type CanvasSelection, type Mark } from "./canvasSelection";
 import type { createContourLayer } from "./contourLayer";
 import type { Scene, SceneCircle } from "./graphScene";
 import { createOccupancy, placeLabels, type LabelCandidate, type LabelMemory } from "./labelPlacement";
@@ -17,6 +26,9 @@ export interface View {
 export const ITEM_MIN_RADIUS_PX = 2;
 const ITEM_LABEL_MIN_RADIUS_PX = 6;
 const GROUP_LABEL_MIN_RADIUS_PX = 30;
+
+/** As in the SVG graph, custom connections are never thinner than this on screen. */
+const CONNECTION_MIN_WIDTH_PX = 7.5;
 
 /** Very long single paths rasterise badly, so fill in slices. */
 const PATH_BATCH = 2000;
@@ -71,6 +83,8 @@ export function drawCircles(
   view: View,
   ratio: number,
   contours: ReturnType<typeof createContourLayer> | null,
+  /** Draws what goes above the collections but below the items. */
+  drawBetween?: () => void,
 ) {
   const { width, height, transform } = view;
   const { k } = transform;
@@ -95,6 +109,10 @@ export function drawCircles(
       ctx.stroke();
     }
   }
+
+  drawBetween?.();
+  ctx.strokeStyle = "#000";
+  ctx.lineWidth = 0.5 / k;
 
   let drawn = 0;
   let batch = 0;
@@ -125,14 +143,42 @@ export function drawCircles(
   return drawn;
 }
 
+/** Connection, hover and copy lines. */
+export function drawEdges(
+  ctx: CanvasRenderingContext2D,
+  edges: CanvasEdge[],
+  view: View,
+  selected?: CanvasSelection["connection"],
+) {
+  const { k } = view.transform;
+  ctx.save();
+  ctx.lineCap = "round";
+  for (const edge of edges) {
+    const custom = edge.type === EdgeKind.CUSTOM_CONNECTION;
+    const isSelected = custom && isSelectedConnection(edge, selected);
+    const widthPx = custom
+      ? Math.max(getConnectionEdgeWidthPx(asEdge(edge)), CONNECTION_MIN_WIDTH_PX) * (isSelected ? 1.35 : 1)
+      : GRAPH_CONFIG.edgeStrokeWidth;
+    ctx.lineWidth = widthPx / k;
+    ctx.strokeStyle = isSelected ? CONNECTION_SELECTED_COLOR : getLinkColour(asEdge(edge));
+    ctx.globalAlpha = isSelected ? 1 : getLinkOpacity(asEdge(edge));
+    const { x1, y1, x2, y2 } = lineEnds(edge, k, GRAPH_CONFIG.showTopicCircles);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /** Outlines the selection, in the SVG graph's colours. Call after drawCircles. */
 export function drawSelection(ctx: CanvasRenderingContext2D, marks: Mark[], view: View) {
   const { k } = view.transform;
   const stroke = GRAPH_CONFIG.nodeStrokeWidth;
   ctx.lineWidth = stroke / k;
-  for (const { circle, isItem, last } of marks) {
+  for (const { circle, isItem, last, endpoint } of marks) {
     const r = isItem ? (circle.r * ITEM_SCREEN_RADIUS_SCALE + stroke / 2) / k : circle.r;
-    ctx.strokeStyle = last ? "#8c0f61" : "#00f";
+    ctx.strokeStyle = endpoint ? CONNECTION_SELECTED_COLOR : last ? "#8c0f61" : "#00f";
     ctx.beginPath();
     ctx.arc(circle.x, circle.y, r, 0, Math.PI * 2);
     ctx.stroke();
@@ -162,6 +208,8 @@ export function drawLabels(
   ratio: number,
   memory: LabelMemory,
   measure: ReturnType<typeof createTextMeasurer>,
+  /** Which kinds of node the app's label toggle allows. */
+  kinds = { items: true, groups: true },
 ) {
   const { width, height, transform } = view;
   const { x, y, k } = transform;
@@ -189,14 +237,14 @@ export function drawLabels(
   const onScreen = (sx: number, sy: number) => sx >= 0 && sx <= width && sy >= 0 && sy <= height;
 
   // Groups come outermost first, which is also their priority.
-  for (const circle of scene.groups) {
+  for (const circle of kinds.groups ? scene.groups : []) {
     if (!inRange(zoomLevel, GRAPH_CONFIG.collectionZoom[circle.level])) continue;
     if (circle.r * k < GROUP_LABEL_MIN_RADIUS_PX) continue;
     const sx = circle.x * k + x;
     const sy = circle.y * k + y;
     if (onScreen(sx, sy)) add(circle, sx, sy, circle.r * k);
   }
-  if (inRange(zoomLevel, GRAPH_CONFIG.showItemNodeLabelAtZoomLevel)) {
+  if (kinds.items && inRange(zoomLevel, GRAPH_CONFIG.showItemNodeLabelAtZoomLevel)) {
     // Dots packed closer than a few pixels cannot all be labelled, so thin them
     // before the (much costlier) placement. Labels already shown always stay in.
     const columns = Math.ceil(width / CANDIDATE_CELL_PX) + 1;

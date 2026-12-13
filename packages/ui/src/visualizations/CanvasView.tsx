@@ -5,21 +5,43 @@ import { Box, ToggleButton, ToggleButtonGroup } from "@mui/material";
 import { pointer, select, zoom, zoomIdentity, type ZoomTransform } from "d3";
 import {
   GRAPH_CONFIG,
+  collectConnectedNodeIds,
+  collectVisibleCollectionIds,
+  labelKindVisible,
   syncMultiSelectFromModifierEvent,
+  useConnectionFilterStore,
+  useLabelVisibilityStore,
   useRichDataStore,
   type AppBranchNode,
+  type GraphData,
 } from "@ontoverse/core";
+import { usePendingConnectionsStore } from "../details/pendingConnections";
+import {
+  cloneLinks,
+  hoverConnections,
+  resolveEdges,
+  visibleConnections,
+  type CanvasEdge,
+  type SourceEdge,
+} from "./canvasConnections";
 import { useOntoverseContext } from "../context/OntoverseContext";
 import {
   ITEM_MIN_RADIUS_PX,
   createTextMeasurer,
   drawBackground,
   drawCircles,
+  drawEdges,
   drawLabels,
   drawSelection,
   type View,
 } from "./canvasDraw";
-import { fitTransform, focusBox, hitTest, selectionMarks, type Mark } from "./canvasSelection";
+import {
+  fitTransform,
+  focusBox,
+  hitTest,
+  selectionMarks,
+  type Mark,
+} from "./canvasSelection";
 import { createContourLayer } from "./contourLayer";
 import { computeContours } from "./contours";
 import { createFakeScene } from "./fakeCircles";
@@ -71,6 +93,8 @@ export function CanvasView(_props: Readonly<CanvasViewProps>) {
   const onNodeIdSelectRef = useRef(onNodeIdSelect);
   onNodeIdSelectRef.current = onNodeIdSelect;
   const showSelectionRef = useRef<(moveCamera: boolean) => void>(() => {});
+  const graphDataRef = useRef(graphData);
+  graphDataRef.current = graphData;
   /** Kept so that reloaded data doesn't throw away the user's zoom. */
   const viewRef = useRef<{ source: Source; transform: ZoomTransform } | null>(null);
 
@@ -92,6 +116,14 @@ export function CanvasView(_props: Readonly<CanvasViewProps>) {
 
     let scene: Scene | null = null;
     let marks: Mark[] = [];
+    /** The scene with the connection filter applied: what is drawn and clickable. */
+    let shownScene: Scene | null = null;
+    let edges: CanvasEdge[] = [];
+    let connections: CanvasEdge[] = [];
+    let copies: CanvasEdge[] = [];
+    let hovered: Scene["items"][number] | undefined;
+    let hoverLines: CanvasEdge[] = [];
+    let treeNodes: AppBranchNode[] | null = null;
     let contours: ReturnType<typeof createContourLayer> | null = null;
     let layoutMs = 0;
     let contourMs: number | null = null;
@@ -122,7 +154,7 @@ export function CanvasView(_props: Readonly<CanvasViewProps>) {
 
     const render = (now: number) => {
       frame = 0;
-      if (!scene) return;
+      if (!shownScene) return;
       const { labels: withLabels, contours: withContours } = togglesRef.current;
       // Computed on first use, after a frame has painted: it blocks the thread.
       if (withContours && !contours && contourMs === null && !contourTimer) {
@@ -131,14 +163,24 @@ export function CanvasView(_props: Readonly<CanvasViewProps>) {
       const gap = now - lastFrameAt;
       lastFrameAt = now;
       const started = performance.now();
-      const drawn = drawCircles(ctx, scene, view, ratio, withContours ? contours : null);
+      const drawn = drawCircles(ctx, shownScene, view, ratio, withContours ? contours : null, () => {
+        drawEdges(ctx, hoverLines, view);
+        drawEdges(ctx, copies, view);
+        drawEdges(ctx, connections, view, selectionRef.current.connection);
+      });
       drawSelection(ctx, marks, view);
       const circlesDone = performance.now();
-      const labels = withLabels ? drawLabels(ctx, scene, view, ratio, labelMemory, measure) : 0;
+      const mode = useLabelVisibilityStore.getState().mode;
+      const labels = withLabels
+        ? drawLabels(ctx, shownScene, view, ratio, labelMemory, measure, {
+            items: labelKindVisible(true, mode),
+            groups: labelKindVisible(false, mode),
+          })
+        : 0;
       const done = performance.now();
       // Written straight to the DOM so the readout doesn't re-render React per frame.
       stats.textContent =
-        `${drawn.toLocaleString()} of ${scene.items.length.toLocaleString()} items drawn, ` +
+        `${drawn.toLocaleString()} of ${shownScene.items.length.toLocaleString()} items drawn, ` +
         `${labels.toLocaleString()} labels\n` +
         `zoom ${(view.transform.k / view.zoomUnit).toFixed(2)}x\n` +
         `circles ${(circlesDone - started).toFixed(1)} ms, labels ${(done - circlesDone).toFixed(1)} ms` +
@@ -168,9 +210,60 @@ export function CanvasView(_props: Readonly<CanvasViewProps>) {
     });
     const surface = select(canvas).call(behavior);
 
+    /** The packed tree as graph nodes, for the helpers that need them. */
+    const nodesOfTree = () =>
+      (treeNodes ??= packTree(tree!).descendants() as unknown as AppBranchNode[]);
+
+    /** Recomputes what the filter leaves on screen, and the lines and outlines over it. */
+    const update = () => {
+      if (!scene) return;
+      const data = graphDataRef.current;
+      const selected = selectionRef.current;
+      shownScene = scene;
+      edges = [];
+      connections = [];
+      if (source === "data" && data) {
+        const { showAll, connectionTypes, edgePredicate } = useConnectionFilterStore.getState();
+        const all = [
+          ...((data.edges ?? data.edgesToSend ?? []) as unknown as SourceEdge[]),
+          ...usePendingConnectionsStore.getState().edges,
+        ];
+        const connected = collectConnectedNodeIds(
+          { ...data, edges: all, edgesToSend: [] } as unknown as GraphData,
+          connectionTypes,
+          edgePredicate,
+        );
+        if (!showAll) {
+          const groups = collectVisibleCollectionIds(nodesOfTree(), connected);
+          shownScene = {
+            ...scene,
+            groups: scene.groups.filter((c) => groups.has(c.nodeId)),
+            items: scene.items.filter((c) => connected.has(c.nodeId)),
+          };
+        }
+        edges = resolveEdges(shownScene, all);
+        connections = visibleConnections(edges, {
+          showAll,
+          connectedNodeIds: connected,
+          connectionTypes,
+          edgePredicate,
+        });
+      }
+      marks = selectionMarks(shownScene, selected);
+      copies = cloneLinks(shownScene, selected);
+      hovered = undefined;
+      hoverLines = [];
+      schedule();
+    };
+    const unsubscribe = [
+      useConnectionFilterStore.subscribe(update),
+      usePendingConnectionsStore.subscribe(update),
+      useLabelVisibilityStore.subscribe(schedule),
+    ];
+
     showSelectionRef.current = (moveCamera) => {
       if (!scene) return;
-      marks = selectionMarks(scene, selectionRef.current);
+      update();
       const box = moveCamera ? focusBox(scene, selectionRef.current) : null;
       if (box) {
         const { x, y, k } = fitTransform(box, view.width, view.height);
@@ -179,13 +272,12 @@ export function CanvasView(_props: Readonly<CanvasViewProps>) {
           .duration(FOCUS_MS)
           .call(behavior.transform, zoomIdentity.translate(x, y).scale(k));
       }
-      schedule();
     };
 
     const circleAt = (event: MouseEvent) => {
-      if (!scene) return undefined;
+      if (!shownScene) return undefined;
       const [x, y] = view.transform.invert(pointer(event, canvas));
-      const hit = hitTest(scene, x, y, view.transform.k, {
+      const hit = hitTest(shownScene, x, y, view.transform.k, {
         minItemRadiusPx: ITEM_MIN_RADIUS_PX,
         groups: GRAPH_CONFIG.showTopicCircles,
       });
@@ -198,9 +290,20 @@ export function CanvasView(_props: Readonly<CanvasViewProps>) {
       syncMultiSelectFromModifierEvent(event);
       onNodeIdSelectRef.current(hit.nodeId);
     });
+    const hover = (circle: typeof hovered) => {
+      if (circle === hovered) return;
+      hovered = circle;
+      const lines = circle ? hoverConnections(edges, circle) : [];
+      if (!lines.length && !hoverLines.length) return;
+      hoverLines = lines;
+      schedule();
+    };
     surface.on("mousemove.cursor", (event: MouseEvent) => {
-      canvas.style.cursor = circleAt(event) ? "pointer" : "grab";
+      const hit = circleAt(event);
+      canvas.style.cursor = hit ? "pointer" : "grab";
+      hover(hit?.level === 0 ? hit : undefined);
     });
+    surface.on("mouseleave.cursor", () => hover(undefined));
 
     const resize = () => {
       const { width, height } = canvas.getBoundingClientRect();
@@ -236,8 +339,7 @@ export function CanvasView(_props: Readonly<CanvasViewProps>) {
       // The sidebar looks selected nodes up in this store. The SVG graph fills it,
       // but it may not have been shown for this data.
       if (itemCount === null && useRichDataStore.getState().nodes[0]?.data !== (tree as unknown)) {
-        const nodes = packTree(tree!).descendants() as unknown as AppBranchNode[];
-        useRichDataStore.getState().setRichData(nodes);
+        useRichDataStore.getState().setRichData(nodesOfTree());
       }
 
       const { x, y, width, height } = scene.bounds;
@@ -267,6 +369,7 @@ export function CanvasView(_props: Readonly<CanvasViewProps>) {
       cancelAnimationFrame(frame);
       observer.disconnect();
       showSelectionRef.current = () => {};
+      unsubscribe.forEach((stop) => stop());
       surface.interrupt().on(".zoom", null).on(".select", null).on(".cursor", null);
     };
   }, [source, tree]);

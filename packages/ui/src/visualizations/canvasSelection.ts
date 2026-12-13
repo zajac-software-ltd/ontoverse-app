@@ -13,8 +13,8 @@ const APP_BAR_HEIGHT = 64;
 export interface CanvasSelection {
   itemIds: number[];
   collectionIds: number[];
-  connection?: { sourceId: number; targetId: number };
-  lastSelected?: { kind: string; itemId?: number; collectionId?: number };
+  connection?: { sourceId: number; targetId: number; connectionType?: string };
+  lastSelected?: { kind: string; itemId?: number; collectionId?: number; originNodeId?: number };
   selectionSource: string;
 }
 
@@ -51,6 +51,8 @@ export interface Mark {
   circle: SceneCircle;
   isItem: boolean;
   last: boolean;
+  /** An end of the selected connection, drawn in the connection's highlight colour. */
+  endpoint: boolean;
 }
 
 /** The circles to outline: every copy of a selected item, and selected collections. */
@@ -65,13 +67,13 @@ export function selectionMarks(scene: Scene, selection: CanvasSelection): Mark[]
   for (const circle of scene.groups) {
     if (collectionIds.has(circle.nodeId) || ends.has(circle.nodeId)) {
       const isLast = last?.kind === "collection" && last.collectionId === circle.nodeId;
-      marks.push({ circle, isItem: false, last: isLast });
+      marks.push({ circle, isItem: false, last: isLast, endpoint: ends.has(circle.nodeId) });
     }
   }
   for (const circle of scene.items) {
     if (itemIds.has(circle.itemId) || ends.has(circle.nodeId)) {
       const isLast = last?.kind === "item" && last.itemId === circle.itemId;
-      marks.push({ circle, isItem: true, last: isLast });
+      marks.push({ circle, isItem: true, last: isLast, endpoint: ends.has(circle.nodeId) });
     }
   }
   return marks;

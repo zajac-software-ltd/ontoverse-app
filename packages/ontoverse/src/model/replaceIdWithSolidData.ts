@@ -78,6 +78,11 @@ export const replaceEdgeIdWithSolidData = (
     {},
   );
 
+  // An end is an id on fresh data, or a node object once a graph has resolved it:
+  // the caller keeps the result, so rebuilding a graph passes it back in.
+  const idOf = (end: number | BranchNodeByD3<unknown, unknown>) =>
+    typeof end === "number" ? end : end.data.id;
+
   const edges: Edge[] = [];
   try {
     edgesFromServer.forEach((edgeFromServer) => {
@@ -86,10 +91,10 @@ export const replaceEdgeIdWithSolidData = (
         type: edgeFromServer.type,
         connectionType: edgeFromServer.connectionType,
         source:
-          solidNodesRefsByIndex[edgeFromServer.source as number] ||
+          solidNodesRefsByIndex[idOf(edgeFromServer.source)] ||
           throwError("Error: no solid node ID matching edge.source!"),
         target:
-          solidNodesRefsByIndex[edgeFromServer.target as number] ||
+          solidNodesRefsByIndex[idOf(edgeFromServer.target)] ||
           throwError("Error: no solid node ID matching edge.target!"),
         value: edgeFromServer.value,
         weight: edgeFromServer.weight,

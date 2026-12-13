@@ -63,6 +63,13 @@ export { expandGraphPayload, type CompactGraphData } from "./model/expandGraphPa
 export { appendConnectionAndZoom } from "./graph/connectionRuntime";
 export { GRAPH_BACKGROUND_COLOR, navigateToNodes } from "./graph/GraphGridLayout";
 export { CONNECTION_SELECTED_COLOR } from "./graph/hierarchy/utils/persistentEdgeInteraction";
+// Connection rules shared with renderers other than the SVG graph.
+export { collapseBidirectionalConnections } from "./graph/hierarchy/utils/bidirectionalConnections";
+export {
+  getLinkColour,
+  getLinkOpacity,
+  getConnectionEdgeWidthPx,
+} from "./graph/hierarchy/utils/HierarchyUtils";
 
 export {
   applyGraphRuntimeSettings,
