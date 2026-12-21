@@ -57,6 +57,7 @@ import {
   setPrimaryGraphRuntime,
 } from "./runtimeBridge";
 import { createEmptySvgElemsSnapshot } from "./runtimeState";
+import { cancelDeferredRender, scheduleDeferredRender } from "./deferredRender";
 // import { debounce } from "@/lib/utils/miscUtils";
 
 /** Background behind the graph. */
@@ -192,8 +193,11 @@ export const initGraph = (
 
     /** Render contours. */
     if (GRAPH_CONFIG.showContourLines) {
-      setTimeout(() => {
+      scheduleDeferredRender(runtime.containerId, () => {
         runInGraphRuntime(runtime, () => {
+          // The graph may have been torn down meanwhile: nothing to draw into.
+          const bgGroup = useSvgElemsStore.getState().graphBgSVGGroup;
+          if (!bgGroup || !bgGroup.node()?.isConnected) return;
           const points: Point[] = allNodeList.map((node) => ({
             x: Math.round(node.x - positionsBBox.x0),
             y: Math.round(node.y - positionsBBox.y0),
@@ -203,8 +207,7 @@ export const initGraph = (
           }));
           renderContoursByDencity(
             points,
-            useSvgElemsStore.getState()
-              .graphBgSVGGroup as SVGGraphBGGroupSelection,
+            bgGroup as SVGGraphBGGroupSelection,
             positionsBBox.x0,
             positionsBBox.y0,
           );
@@ -477,6 +480,7 @@ export function refreshCollectionFilterHighlight(): void {
 
 /** Remove a single graph's SVG and reset its engine state (keeps the runtime registered). */
 export const destroyGraph = (runtime: GraphRuntime) => {
+  cancelDeferredRender(runtime.containerId);
   setPersistentEdgeClickHandler(undefined);
   // Remove this graph's svg from the DOM (via the snapshot ref, plus any orphan
   // svg left in the container after an interleaved multi-graph race).
