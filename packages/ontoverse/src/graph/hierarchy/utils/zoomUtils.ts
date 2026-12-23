@@ -5,6 +5,7 @@ import { useZoomStore } from "@/model/store/zoomStore";
 import { useSvgElemsStore } from "@/model/store/svgElemsStore";
 import { runInCurrentGraphRuntime } from "@/components/graphs/runtimeBridge";
 import { debounce } from "@/lib/utils/debounce";
+import { getZoomTarget } from "@/components/graphs/rasterZoom";
 import {
   BranchNodeByD3,
   CollectionNodeType,
@@ -103,8 +104,9 @@ export function zoomToRectangle(rect: BBox, onTransitionEnd?: () => void) {
     unknown
   >;
 
-  const width = +svg.attr("width") - DRAWER_WIDTH;
-  const height = +svg.attr("height") - 64; //AppTopBar.HEIGHT;
+  // The viewport, not the svg: raster mode draws a margin around it.
+  const width = +svg.attr("data-view-width") - DRAWER_WIDTH;
+  const height = +svg.attr("data-view-height") - 64; //AppTopBar.HEIGHT;
   const xCenter = (rect.x0 + rect.x1) / 2;
   const yCenter = (rect.y0 + rect.y1) / 2;
   const dx = rect.x1 - rect.x0;
@@ -115,7 +117,7 @@ export function zoomToRectangle(rect: BBox, onTransitionEnd?: () => void) {
   const ty = height / 2 - scaleFactor * yCenter;
   //console.log('zoomToRectangle >>', { rect, scaleFactor, tx, ty });
 
-  const t = svg.transition().duration(750);
+  const t = getZoomTarget(svg).transition().duration(750);
   t.call(
     d3ZoomBehavior.transform,
     zoomIdentity.translate(tx, ty).scale(scaleFactor),
@@ -140,7 +142,7 @@ export const zoomWithTransform = (x: number, y: number, k: number): void => {
   > | null;
   if (!svg || !svg.node() || !d3ZoomBehavior) return;
 
-  svg
+  getZoomTarget(svg)
     .transition()
     .duration(750)
     .call(d3ZoomBehavior.transform, zoomIdentity.translate(x, y).scale(k));
@@ -166,7 +168,7 @@ const zoomTheMapImmediately = (zoomLevel: number) => {
     > | null;
     if (!svg || !svg.node() || !d3ZoomBehavior) return;
 
-    svg
+    getZoomTarget(svg)
       .transition()
       .duration(200)
       .ease(easeLinear)

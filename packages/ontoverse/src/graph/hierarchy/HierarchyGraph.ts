@@ -12,8 +12,12 @@ import { NodeClickEvent } from '@/components/graphs/GraphGridLayout';
 import { BranchNodeByD3, Edge, EdgeFromServer, GraphData, NodeKind, TreeNode } from '@/model/GraphDataModel';
 import { NodesSelection, SelectionSource, type SelectedConnection } from './renderSelection';
 import { useZoomStore } from '@/model/store/zoomStore';
-import { hideLongerTextOnCollision } from './utils/LabelsUtils';
 import { applyConnectionFilterToDisplay, refreshEdgeConnectionFilter } from './utils/connectionFilterVisibility';
+import { hideLongerTextOnCollision } from './utils/LabelsUtils';
+import { debounce } from '@/lib/utils/debounce';
+
+/** Coalesces restyles that are not the end of a gesture, such as filter toggles. */
+const COLLISION_DELAY_MS = 200;
 
 export class HierarchyGraph {
   _handleNodeClick: NodeClickEvent;
@@ -22,6 +26,16 @@ export class HierarchyGraph {
   _graphMaxLevel:number;
   _graphData: GraphData;
   _selectedConnection: SelectedConnection | undefined;
+  /** Undo the hover highlight, if any. */
+  clearHover: () => void;
+
+  _debouncedCollisionCheck = debounce(
+    (svg: Selection<SVGSVGElement, unknown, HTMLElement, any>) => {
+      // The graph may have been torn down meanwhile.
+      if (svg.node()?.isConnected) hideLongerTextOnCollision(svg);
+    },
+    COLLISION_DELAY_MS,
+  );
 
   /**
    * Constructor  -  HierarchyGraph
@@ -77,12 +91,12 @@ export class HierarchyGraph {
       graphData.edges = replaceEdgeIdWithSolidData(graphData.edges as unknown as EdgeFromServer[], descendants );
     }
 
-    renderNodesWithLabels(
+    ({ clearHover: this.clearHover } = renderNodesWithLabels(
       descendants,
       this._graphMaxLevel,
       graphData?.edges as Edge[],
       handleNodeClick,
-    );
+    ));
 
     // this.updateOnZoomChange(1);
   }
@@ -98,6 +112,23 @@ export class HierarchyGraph {
   }
 
   
+  /** Hide overlapping labels now, replacing any check still pending. */
+  runCollisionCheck() {
+    this.cancelCollisionCheck();
+    const { svg } = useSvgElemsStore.getState();
+    if (svg) hideLongerTextOnCollision(svg);
+  }
+
+  /** Hide overlapping labels shortly, once restyling has stopped. */
+  scheduleCollisionCheck() {
+    const { svg } = useSvgElemsStore.getState();
+    if (svg) this._debouncedCollisionCheck(svg);
+  }
+
+  cancelCollisionCheck() {
+    this._debouncedCollisionCheck.clear();
+  }
+
   /**
    *
    * Public methods
@@ -161,10 +192,7 @@ export class HierarchyGraph {
     });
 
 
-    // /**
-    //  * Labels visibility
-    //  **/
-    hideLongerTextOnCollision();
+    this.scheduleCollisionCheck();
     refreshEdgeConnectionFilter();
   }
 

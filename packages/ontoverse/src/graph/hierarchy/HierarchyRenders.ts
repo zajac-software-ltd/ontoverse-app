@@ -13,6 +13,7 @@ import {
   getLabelStrokeWidth,
   isPackRootNode,
 } from "./utils/HierarchyUtils";
+import { GESTURE_CLASS } from "@/components/graphs/rasterZoom";
 import { removeDirectEdgeLines, renderConnectedLines, renderPersistentGraphEdges } from "./utils/LineRenderHelper";
 import { getEgdesDataConnectedToNode } from "./utils/LineUtils";
 import { applyCollectionClickability, renderCloneNodesWithStroke } from "./utils/NodeRenderHelper";
@@ -182,9 +183,26 @@ export const renderNodesWithLabels = (
       }),
     );
 
+  // The circles the current hover restyled: only these need restoring.
+  let hoveredCircles: SVGCircleElementSelection | null = null;
+  const clearHover = () => {
+    hoveredCircles
+      ?.attr('stroke', (d) => getCloneStrokeColor(d))
+      .attr('stroke-width', (d) => getCloneStrokeWidth(d));
+    hoveredCircles = null;
+    const edgesSVGGroup = useSvgElemsStore.getState().edgesSVGGroup;
+    if (edgesSVGGroup) removeDirectEdgeLines(edgesSVGGroup as SVGEdgesGroupSelection);
+  };
+
+  // While the graph moves as a bitmap, nodes pass under the pointer. Reacting
+  // would rewrite the vectors and repaint the whole bitmap.
+  const inGesture = (e: Event) =>
+    !!(e.currentTarget as Element).closest(`.${GESTURE_CLASS}`);
+
   /** MOUSE OVER (ENTER) — leaf nodes only */
   useSvgElemsStore.getState().nodesCirclesWithLabelSVGGroup
-    .on('mouseenter', (e, targetNodeDatum) => inGraphRuntime(() => {
+    .on('mouseenter', (e, targetNodeDatum) => !inGesture(e) && inGraphRuntime(() => {
+      clearHover();
 
 
       const egdesDataConnectedToNode = getEgdesDataConnectedToNode(targetNodeDatum, edgesData);//All edges connected to the node
@@ -195,6 +213,7 @@ export const renderNodesWithLabels = (
         useSvgElemsStore.getState().allEdgeLines = renderConnectedLines(edgesSVGGroup as SVGEdgesGroupSelection, egdesDataConnectedToNode); // SVG's LINES of the LINK
       }
       renderCloneNodesWithStroke(targetNodeDatum, cloneNodes);
+      hoveredCircles = cloneNodes;
 
 
     //console.log('on HOVER >> targetNodeDatum.data.id', targetNodeDatum.data.id);
@@ -203,14 +222,8 @@ export const renderNodesWithLabels = (
 
 
       /** MOUSE OUT (LEAVE) */
-    })).on('mouseleave', (e) => inGraphRuntime(() => {
-      useSvgElemsStore.getState().nodesCirclesInFront
-        ?.attr('stroke', (d) => getCloneStrokeColor(d))
-        .attr('stroke-width', d => getCloneStrokeWidth(d))
-
-      // removeAllEdgeLinesExeptFromSelectedNodes( useSvgElemsStore.getState().edgesSVGGroup);
-      const edgesSVGGroup = useSvgElemsStore.getState().edgesSVGGroup;
-      if (edgesSVGGroup) removeDirectEdgeLines(edgesSVGGroup as SVGEdgesGroupSelection);
+    })).on('mouseleave', (e) => !inGesture(e) && inGraphRuntime(() => {
+      clearHover();
 
       /** MOUSE CLICK */
     })).on('click', (e: MouseEvent, d) => inGraphRuntime(() => { // on CLICK selects/deselects the node
@@ -342,6 +355,8 @@ export const renderNodesWithLabels = (
   useSvgElemsStore.getState().nodesCirclesWithLabelSVGGroup?.append("title").text((d) => d.data.title);
 
   applyCollectionClickability(GRAPH_CONFIG.clickableCollections);
+
+  return { clearHover };
 }
 
 
