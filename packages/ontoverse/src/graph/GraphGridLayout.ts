@@ -74,7 +74,7 @@ import { debounce } from "@/lib/utils/debounce";
  * redrawn. d3 already waits 150ms after the last wheel step; this adds to it, so
  * that a pause between two wheel clicks does not start a redraw.
  */
-const REDRAW_DELAY_MS = 250;
+const REDRAW_DELAY_MS = 500;
 
 /** Background behind the graph. */
 export const GRAPH_BACKGROUND_COLOR = "rgb(0,56,101)";
@@ -268,7 +268,6 @@ export const initGraph = (
     }
 
     // Captured per graph via the closures below (was module-level state).
-    let lastZoomLevel: number | undefined;
     // The transform the SVG content is currently drawn at (differs from the
     // view only in raster mode), and the zoom level it was last styled for.
     let drawnTransform: ZoomTransform = zoomIdentity;
@@ -298,6 +297,9 @@ export const initGraph = (
       svg.style("transform", null).classed(GESTURE_CLASS, false);
       // Hover changes were ignored during the gesture.
       hierarchyGraph.clearHover();
+      // Saved here rather than on every gesture event, which would re-render
+      // its subscribers each time. Before restyling: sizes are read from it.
+      useZoomStore.setState({ zoomLevel: transform.k });
       if (transform.k !== styledZoomLevel) {
         styledZoomLevel = transform.k;
         hierarchyGraph.updateOnZoomChange(transform.k);
@@ -328,10 +330,6 @@ export const initGraph = (
         // Only the view follows the gesture; redrawing waits for its end.
         if (rasterZoom) previewZoom(transform);
         else rootSVGGroup.attr("transform", transform.toString());
-        if (transform.k !== lastZoomLevel) {
-          lastZoomLevel = transform.k;
-          useZoomStore.setState({ zoomLevel: transform.k });
-        }
       });
       debouncedUrlQueryUpdate(e);
     }

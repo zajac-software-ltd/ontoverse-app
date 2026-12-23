@@ -66,7 +66,10 @@ function ensureDefs(): DefsSelection | null {
 
   let defs = svg.select<SVGDefsElement>("defs");
   if (defs.empty()) {
-    defs = svg.append("defs");
+    // First child on purpose: this is looked up for every connection line, and
+    // the search walks the SVG in document order. At the end it would pass
+    // every node and label each time.
+    defs = svg.insert("defs", ":first-child");
   }
   return defs;
 }
