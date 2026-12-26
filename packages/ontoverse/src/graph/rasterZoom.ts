@@ -1,19 +1,14 @@
 /**
- * PROTOTYPE: raster zoom and pan.
+ * Raster zoom and pan.
  *
  * While a gesture runs, the SVG content is left untouched and the whole <svg>
  * is moved and scaled with a CSS transform, so the browser can reuse the bitmap
  * it already painted. The vector graph is redrawn once, when the gesture ends.
  *
  * The <svg> sits in a host <div> that owns the d3 zoom behaviour: pointer
- * positions must be measured on an element that is not being transformed.
- *
- * Switch off in the browser console, then reload:
- *   localStorage.ontoverseRasterZoom = "off"
- *
- * The <svg> is drawn larger than the viewport, so there is something to show at
- * the edges when zooming out or panning. Change the margin the same way:
- *   localStorage.ontoverseRasterMargin = "0.5"
+ * positions must be measured on an element that is not being transformed. It is
+ * drawn larger than the viewport, so there is something to show at the edges
+ * when zooming out or panning.
  */
 import { select, type Selection, type ZoomTransform } from "d3";
 
@@ -22,29 +17,13 @@ export const ZOOM_HOST_CLASS = "ontoverse-zoom-host";
 /** On the <svg> from the first movement of a gesture until it is redrawn. */
 export const GESTURE_CLASS = "ontoverse-gesture";
 
-export function isRasterZoomEnabled(): boolean {
-  try {
-    return globalThis.localStorage?.getItem("ontoverseRasterZoom") !== "off";
-  } catch {
-    return true; // storage can be blocked
-  }
-}
-
-const DEFAULT_MARGIN = 0.35;
-
 /**
  * Extra area drawn on EACH side, as a fraction of the viewport. The cost grows
- * with the square: 0.35 is 2.9 times the pixels, 0.5 is 4 times.
+ * with the square: 0.75 is 6.25 times the pixels of the viewport. With the
+ * pointer in the middle, it leaves no blank edge on a zoom out of up to 2.5
+ * times.
  */
-export function getRasterMargin(): number {
-  try {
-    const value = globalThis.localStorage?.getItem("ontoverseRasterMargin");
-    const margin = value ? Number(value) : DEFAULT_MARGIN;
-    return margin >= 0 && margin <= 1 ? margin : DEFAULT_MARGIN;
-  } catch {
-    return DEFAULT_MARGIN; // storage can be blocked
-  }
-}
+export const RASTER_MARGIN = 0.75;
 
 /** The element d3 zoom is attached to: the host if there is one, else the svg. */
 export function getZoomTarget(

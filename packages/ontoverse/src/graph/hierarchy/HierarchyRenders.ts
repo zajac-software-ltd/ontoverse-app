@@ -48,7 +48,6 @@ export const renderNodesWithLabels = (
 ) => {
   
   const _selectedNodesIds = [];
-  console.log('graphMaxLevel', graphMaxLevel);
 
   const collectionDescendants = descendants.filter(
     (d) => isCollectionNode(d) && !isPackRootNode(d),

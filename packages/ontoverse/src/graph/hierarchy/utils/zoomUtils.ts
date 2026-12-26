@@ -87,6 +87,17 @@ export function zoomToTopics(topics: BranchNodeByD3[]) {
   zoomToRectangle(boundingBox);
 }
 
+/** The scale at which `rect` fits the part of the viewport left uncovered. */
+export function getFitScale(
+  rect: BBox,
+  viewportWidth: number,
+  viewportHeight: number,
+): number {
+  const width = viewportWidth - DRAWER_WIDTH;
+  const height = viewportHeight - 64; //AppTopBar.HEIGHT;
+  return Math.min(width / (rect.x1 - rect.x0), height / (rect.y1 - rect.y0));
+}
+
 export function zoomToRectangle(rect: BBox, onTransitionEnd?: () => void) {
   const svg = useSvgElemsStore.getState().svg as Selection<
     SVGSVGElement,
@@ -105,14 +116,14 @@ export function zoomToRectangle(rect: BBox, onTransitionEnd?: () => void) {
   >;
 
   // The viewport, not the svg: raster mode draws a margin around it.
-  const width = +svg.attr("data-view-width") - DRAWER_WIDTH;
-  const height = +svg.attr("data-view-height") - 64; //AppTopBar.HEIGHT;
+  const viewportWidth = +svg.attr("data-view-width");
+  const viewportHeight = +svg.attr("data-view-height");
+  const width = viewportWidth - DRAWER_WIDTH;
+  const height = viewportHeight - 64; //AppTopBar.HEIGHT;
   const xCenter = (rect.x0 + rect.x1) / 2;
   const yCenter = (rect.y0 + rect.y1) / 2;
-  const dx = rect.x1 - rect.x0;
-  const dy = rect.y1 - rect.y0;
 
-  const scaleFactor = Math.min(width / dx, height / dy);
+  const scaleFactor = getFitScale(rect, viewportWidth, viewportHeight);
   const tx = width / 2 - scaleFactor * xCenter;
   const ty = height / 2 - scaleFactor * yCenter;
   //console.log('zoomToRectangle >>', { rect, scaleFactor, tx, ty });

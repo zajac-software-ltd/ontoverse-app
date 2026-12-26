@@ -1,7 +1,7 @@
 import { HierarchyNode, Selection, descending, hierarchy, pack, select as d3Select } from 'd3';
 import { GRAPH_CONFIG } from '@/components/graphs/GraphConfig';
 import { renderNodesWithLabels } from './HierarchyRenders';
-import { getLabelDisplayValue, getLabelFontSize, getLabelStrokeWidth, getSubLabelDisplayValue, isPackRootNode } from './utils/HierarchyUtils';
+import { getLabelDisplayValue, getLabelFontSize, getLabelStrokeWidth, getSubLabelDisplayValue, isPackRootNode, setItemSpotSizes } from './utils/HierarchyUtils';
 import { renderUpdatedNodeSizeAndStrokeAndVisibility } from './utils/NodeRenderHelper';
 import { replaceEdgeIdWithSolidData } from '@/model/replaceIdWithSolidData';
 import { markCollectionFilterInNodesDatum, markSelectionInNodesDatum } from './utils/NodeUtils';
@@ -28,6 +28,8 @@ export class HierarchyGraph {
   _selectedConnection: SelectedConnection | undefined;
   /** Undo the hover highlight, if any. */
   clearHover: () => void;
+  /** Put back or take out elements after restyling. Set by the graph's owner. */
+  refreshCulling: () => void = () => {};
 
   _debouncedCollisionCheck = debounce(
     (svg: Selection<SVGSVGElement, unknown, HTMLElement, any>) => {
@@ -86,6 +88,7 @@ export class HierarchyGraph {
   //console.log('descendants', descendants);
     pack().size([3840, 2160])(rootNode as never);//here x & y positions are injected
     this._rootNode = rootNode;
+    setItemSpotSizes(descendants);
 
     if (graphData.edges) {
       graphData.edges = replaceEdgeIdWithSolidData(graphData.edges as unknown as EdgeFromServer[], descendants );
