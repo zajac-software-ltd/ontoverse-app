@@ -136,6 +136,10 @@ export interface BranchNodeByD3<
   value: number;
   x: number;
   y: number;
+  /** Screen radius of an item's spot when zoomed in (see setItemSpotSizes). */
+  spotPx?: number;
+  /** The item is drawn only once zoomed in, or if selected. */
+  zoomedInOnly?: boolean;
 }
 
 export interface EdgeByd3 {

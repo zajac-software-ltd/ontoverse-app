@@ -7,14 +7,13 @@ import {
   TreeNode,
 } from "./GraphDataModel";
 
-export const replaceNodeIdWithSolidData = <
+const fillTreeNode = <
   TItemProps,
   TCollectionProps,
 >(
-  treeNode: TreeNode<TItemProps, TCollectionProps> | undefined,
-  solidNodes: GraphNodeType<TItemProps | TCollectionProps>[],
-): TreeNode<TItemProps, TCollectionProps> | undefined => {
-  if (!treeNode) return;
+  treeNode: TreeNode<TItemProps, TCollectionProps>,
+  solidNodesById: Map<number, GraphNodeType<TItemProps | TCollectionProps>>,
+): TreeNode<TItemProps, TCollectionProps> => {
   const updatedChildren: (
     | TreeNode<TItemProps, TCollectionProps>
     | GraphNodeType<TItemProps>
@@ -22,7 +21,7 @@ export const replaceNodeIdWithSolidData = <
 
   treeNode.children?.forEach((child) => {
     if (child.typeNumber > NodeKind.Collection) {
-      const solidNode = solidNodes.find((solidNode) => solidNode.id === child.id);
+      const solidNode = solidNodesById.get(child.id);
       if (solidNode) {
         updatedChildren.push({
           ...solidNode,
@@ -34,10 +33,10 @@ export const replaceNodeIdWithSolidData = <
       }
     } else if (child.typeNumber === NodeKind.Collection) {
       updatedChildren.push(
-        replaceNodeIdWithSolidData(
+        fillTreeNode(
           child as TreeNode<TItemProps, TCollectionProps>,
-          solidNodes,
-        ) as TreeNode<TItemProps, TCollectionProps>,
+          solidNodesById,
+        ),
       );
     } else {
       console.error(
@@ -50,6 +49,23 @@ export const replaceNodeIdWithSolidData = <
   });
 
   return { ...treeNode, children: updatedChildren as TreeNode<TItemProps, TCollectionProps>['children'] };
+};
+
+export const replaceNodeIdWithSolidData = <
+  TItemProps,
+  TCollectionProps,
+>(
+  treeNode: TreeNode<TItemProps, TCollectionProps> | undefined,
+  solidNodes: GraphNodeType<TItemProps | TCollectionProps>[],
+): TreeNode<TItemProps, TCollectionProps> | undefined => {
+  if (!treeNode) return;
+  // Looked up by id: searching the array for each item is far too slow for a
+  // large graph. The first node wins where an id repeats.
+  const solidNodesById = new Map<number, GraphNodeType<TItemProps | TCollectionProps>>();
+  for (const node of solidNodes) {
+    if (!solidNodesById.has(node.id)) solidNodesById.set(node.id, node);
+  }
+  return fillTreeNode(treeNode, solidNodesById);
 };
 
 export const replaceEdgeIdWithSolidData = (

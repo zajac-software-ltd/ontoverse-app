@@ -27,7 +27,8 @@ function ensureGlowFilter(): void {
   if (!svg) return;
 
   let defs = svg.select<SVGDefsElement>("defs");
-  if (defs.empty()) defs = svg.append("defs");
+  // First child: see ensureDefs in connectionEdgeMarkers.
+  if (defs.empty()) defs = svg.insert("defs", ":first-child");
 
   const existing = defs.select(`#${CONNECTION_ENDPOINT_GLOW_FILTER_ID}`);
   if (!existing.empty()) return;

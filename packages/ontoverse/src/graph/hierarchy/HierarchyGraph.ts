@@ -1,7 +1,7 @@
 import { HierarchyNode, Selection, descending, hierarchy, pack, select as d3Select } from 'd3';
 import { GRAPH_CONFIG } from '@/components/graphs/GraphConfig';
 import { renderNodesWithLabels } from './HierarchyRenders';
-import { getLabelDisplayValue, getLabelFontSize, getLabelStrokeWidth, getSubLabelDisplayValue, isPackRootNode } from './utils/HierarchyUtils';
+import { getLabelDisplayValue, getLabelFontSize, getLabelStrokeWidth, getSubLabelDisplayValue, isPackRootNode, setItemSpotSizes } from './utils/HierarchyUtils';
 import { renderUpdatedNodeSizeAndStrokeAndVisibility } from './utils/NodeRenderHelper';
 import { replaceEdgeIdWithSolidData } from '@/model/replaceIdWithSolidData';
 import { markCollectionFilterInNodesDatum, markSelectionInNodesDatum } from './utils/NodeUtils';
@@ -12,8 +12,12 @@ import { NodeClickEvent } from '@/components/graphs/GraphGridLayout';
 import { BranchNodeByD3, Edge, EdgeFromServer, GraphData, NodeKind, TreeNode } from '@/model/GraphDataModel';
 import { NodesSelection, SelectionSource, type SelectedConnection } from './renderSelection';
 import { useZoomStore } from '@/model/store/zoomStore';
-import { hideLongerTextOnCollision } from './utils/LabelsUtils';
 import { applyConnectionFilterToDisplay, refreshEdgeConnectionFilter } from './utils/connectionFilterVisibility';
+import { hideLongerTextOnCollision } from './utils/LabelsUtils';
+import { debounce } from '@/lib/utils/debounce';
+
+/** Coalesces restyles that are not the end of a gesture, such as filter toggles. */
+const COLLISION_DELAY_MS = 200;
 
 export class HierarchyGraph {
   _handleNodeClick: NodeClickEvent;
@@ -22,6 +26,18 @@ export class HierarchyGraph {
   _graphMaxLevel:number;
   _graphData: GraphData;
   _selectedConnection: SelectedConnection | undefined;
+  /** Undo the hover highlight, if any. */
+  clearHover: () => void;
+  /** Put back or take out elements after restyling. Set by the graph's owner. */
+  refreshCulling: () => void = () => {};
+
+  _debouncedCollisionCheck = debounce(
+    (svg: Selection<SVGSVGElement, unknown, HTMLElement, any>) => {
+      // The graph may have been torn down meanwhile.
+      if (svg.node()?.isConnected) hideLongerTextOnCollision(svg);
+    },
+    COLLISION_DELAY_MS,
+  );
 
   /**
    * Constructor  -  HierarchyGraph
@@ -72,17 +88,18 @@ export class HierarchyGraph {
   //console.log('descendants', descendants);
     pack().size([3840, 2160])(rootNode as never);//here x & y positions are injected
     this._rootNode = rootNode;
+    setItemSpotSizes(descendants);
 
     if (graphData.edges) {
       graphData.edges = replaceEdgeIdWithSolidData(graphData.edges as unknown as EdgeFromServer[], descendants );
     }
 
-    renderNodesWithLabels(
+    ({ clearHover: this.clearHover } = renderNodesWithLabels(
       descendants,
       this._graphMaxLevel,
       graphData?.edges as Edge[],
       handleNodeClick,
-    );
+    ));
 
     // this.updateOnZoomChange(1);
   }
@@ -98,6 +115,23 @@ export class HierarchyGraph {
   }
 
   
+  /** Hide overlapping labels now, replacing any check still pending. */
+  runCollisionCheck() {
+    this.cancelCollisionCheck();
+    const { svg } = useSvgElemsStore.getState();
+    if (svg) hideLongerTextOnCollision(svg);
+  }
+
+  /** Hide overlapping labels shortly, once restyling has stopped. */
+  scheduleCollisionCheck() {
+    const { svg } = useSvgElemsStore.getState();
+    if (svg) this._debouncedCollisionCheck(svg);
+  }
+
+  cancelCollisionCheck() {
+    this._debouncedCollisionCheck.clear();
+  }
+
   /**
    *
    * Public methods
@@ -161,10 +195,7 @@ export class HierarchyGraph {
     });
 
 
-    // /**
-    //  * Labels visibility
-    //  **/
-    hideLongerTextOnCollision();
+    this.scheduleCollisionCheck();
     refreshEdgeConnectionFilter();
   }
 

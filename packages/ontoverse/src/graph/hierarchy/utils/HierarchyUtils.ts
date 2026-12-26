@@ -41,6 +41,29 @@ export function getCloneStrokeWidth(d: BranchNodeByD3) {
   }
   return d.selected ?  GRAPH_CONFIG.nodeStrokeWidth/zoomLevel : 0.5/zoomLevel;
 }
+/** Screen radius of the smallest item's spot, once zoomed in far enough. */
+const MIN_ITEM_SPOT_PX = 4;
+/** Zoomed out, a circle of this screen radius or less is not drawn. */
+const MIN_DRAWN_RADIUS_PX = 2;
+
+/**
+ * Give each item the screen radius of its spot. The layout fits any dataset into
+ * the same canvas, so in a large one 0.25 * r is under a pixel: the spots are
+ * then scaled up together, which keeps the proportions that the data gives them.
+ *
+ * Where some items are too small to draw zoomed out, none are drawn there:
+ * showing only the larger ones would show an arbitrary part of the data.
+ */
+export function setItemSpotSizes(nodes: BranchNodeByD3[]) {
+  const items = nodes.filter((d) => isItemNode(d.data.typeNumber) && d.r > 0);
+  const smallest = items.reduce((min, d) => Math.min(min, d.r), Infinity);
+  const zoomedInOnly = 0.25 * smallest <= MIN_DRAWN_RADIUS_PX;
+  for (const d of items) {
+    d.zoomedInOnly = zoomedInOnly;
+    d.spotPx = Math.max(0.25 * d.r, (MIN_ITEM_SPOT_PX * d.r) / smallest);
+  }
+}
+
 // Adjusted radius; leaf nodes (items/clones) stay constant screen size while zooming.
 export function getCloneRadius(d: BranchNodeByD3) {
   if (d.data.typeNumber === NodeKind.Collection) {
@@ -48,13 +71,19 @@ export function getCloneRadius(d: BranchNodeByD3) {
   }
 
   const zoomLevel = (useZoomStore.getState() as ZoomStore).zoomLevel || 1;
+  const base = 0.25 * d.r;
+  // No wider than its own circle in the layout, so that spots do not overlap.
+  const spot = Math.max(base, Math.min(d.spotPx ?? base, d.r * zoomLevel));
   const screenR =
-    0.25 * d.r +
-    (d.selected ? GRAPH_CONFIG.nodeStrokeWidth * 0.5 : 0);
+    spot + (d.selected ? GRAPH_CONFIG.nodeStrokeWidth * 0.5 : 0);
   return screenR / zoomLevel;
 }
 
-/** Apparent leaf-node radius in screen pixels (zoom-invariant). */
+/**
+ * The screen radius that decides whether a node is worth drawing when zoomed
+ * out. For items it is the layout's own size, not the enlarged spot, so that a
+ * view of the whole of a large graph is not filled with them.
+ */
 export function getLeafScreenRadiusPx(d: BranchNodeByD3): number {
   if (d.data.typeNumber === NodeKind.Collection) {
     const k = (useZoomStore.getState() as ZoomStore).zoomLevel || 1;
@@ -66,10 +95,12 @@ export function getLeafScreenRadiusPx(d: BranchNodeByD3): number {
   );
 }
 
-export function isNodeCircleLargeEnough(d: BranchNodeByD3, minSize = 2): boolean {
+export function isNodeCircleLargeEnough(d: BranchNodeByD3, minSize = MIN_DRAWN_RADIUS_PX): boolean {
   if (d.data.typeNumber === NodeKind.Collection) {
     return getCloneRadius(d) > minSize;
   }
+  // A selected item is always worth drawing.
+  if (d.zoomedInOnly) return !!d.selected;
   return getLeafScreenRadiusPx(d) > minSize;
 }
 

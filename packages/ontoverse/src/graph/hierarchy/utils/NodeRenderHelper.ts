@@ -6,6 +6,9 @@ import { ZoomStore, useZoomStore } from "@/model/store/zoomStore";
 import { applyConnectionFilterToDisplay } from "./connectionFilterVisibility";
 import { connectionEndpointFilter } from "./connectionEndpointGlow";
 
+/** From this zoom level on, nodes are drawn however small the layout makes them. */
+const SMALL_NODES_ZOOM = 3;
+
 function nodeEligibleForDisplay(d: BranchNodeByD3): boolean {
   return (
     !isPackRootNode(d) &&
@@ -15,13 +18,18 @@ function nodeEligibleForDisplay(d: BranchNodeByD3): boolean {
 
 function getNodeCircleBaseDisplay(d: BranchNodeByD3, zoomLevel: number): string {
   if (!nodeEligibleForDisplay(d)) return "none";
-  if (zoomLevel < 4 && !isNodeCircleLargeEnough(d)) return "none";
+  if (
+    zoomLevel < SMALL_NODES_ZOOM &&
+    !isNodeCircleLargeEnough(d) &&
+    // The two ends of a highlighted connection stay in view.
+    !connectionEndpointFilter(d)
+  ) return "none";
   return "unset";
 }
 
 export const renderUpdatedNodeSizeAndStrokeAndVisibility = (nodesCirclesInFront:SVGCircleElementSelection) => {
   const { zoomLevel } = useZoomStore.getState() as ZoomStore;
-  useZoomStore.setState({ smallNodesShown: zoomLevel >= 4 });
+  useZoomStore.setState({ smallNodesShown: zoomLevel >= SMALL_NODES_ZOOM });
 
   nodesCirclesInFront
     .attr('r', d => getCloneRadius(d))
